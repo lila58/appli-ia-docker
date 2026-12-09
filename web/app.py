@@ -1,9 +1,18 @@
+import json
 import os
 import requests
 import streamlit as st
 
 OLLAMA = os.getenv("OLLAMA_URL", "http://ollama:11434")
 MODEL = os.getenv("MODEL", "llama3.2:1b")
+
+
+def lire_morceaux(reponse):
+    for ligne in reponse.iter_lines():
+        if ligne:
+            morceau = json.loads(ligne)
+            yield morceau.get("message", {}).get("content", "")
+
 
 st.title("Mon assistant IA")
 
@@ -22,21 +31,21 @@ if prompt := st.chat_input("Posez votre question"):
         with st.spinner("Réflexion..."):
             r = requests.post(
                 f"{OLLAMA}/api/chat",
-                json={"model": MODEL, "messages": st.session_state.msgs, "stream": False},
+                json={"model": MODEL, "messages": st.session_state.msgs, "stream": True},
+                stream=True,
                 timeout=300,
             )
-        data = r.json()
-        if "error" in data:
-            erreur = data["error"]
+        if r.status_code != 200:
+            erreur = r.json().get("error", f"code HTTP {r.status_code}")
     except requests.exceptions.ConnectionError:
         erreur = "connexion"
     except requests.exceptions.Timeout:
         erreur = "timeout"
 
     if erreur is None:
-        answer = data["message"]["content"]
+        with st.chat_message("assistant"):
+            answer = st.write_stream(lire_morceaux(r))
         st.session_state.msgs.append({"role": "assistant", "content": answer})
-        st.chat_message("assistant").write(answer)
     else:
         st.session_state.msgs.pop()
         if erreur == "connexion":
