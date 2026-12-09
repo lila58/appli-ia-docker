@@ -8,7 +8,6 @@ MODEL = os.getenv("MODEL", "llama3.2:1b")
 st.title("Mon assistant IA")
 
 if "msgs" not in st.session_state:
-
     st.session_state.msgs = []
 
 for m in st.session_state.msgs:
@@ -18,15 +17,54 @@ if prompt := st.chat_input("Posez votre question"):
     st.session_state.msgs.append({"role": "user", "content": prompt})
     st.chat_message("user").write(prompt)
 
-    with st.spinner("Réflexion..."):
-        r = requests.post(
-            f"{OLLAMA}/api/chat",
-            json={"model": MODEL, "messages": st.session_state.msgs, 
-"stream": False},
-            timeout=300,
-        )
+    erreur = None
+    try:
+        with st.spinner("Réflexion..."):
+            r = requests.post(
+                f"{OLLAMA}/api/chat",
+                json={"model": MODEL, "messages": st.session_state.msgs, "stream": False},
+                timeout=300,
+            )
+        data = r.json()
+        if "error" in data:
+            erreur = data["error"]
+    except requests.exceptions.ConnectionError:
+        erreur = "connexion"
+    except requests.exceptions.Timeout:
+        erreur = "timeout"
 
-        answer = r.json()["message"]["content"]
-
+    if erreur is None:
+        answer = data["message"]["content"]
         st.session_state.msgs.append({"role": "assistant", "content": answer})
         st.chat_message("assistant").write(answer)
+    else:
+        st.session_state.msgs.pop()
+        if erreur == "connexion":
+            message = "L'assistant est momentanément indisponible. Réessayez dans quelques instants."
+            detail = f"Ollama est injoignable à l'adresse {OLLAMA}."
+            action = "Pour redémarrer le conteneur Ollama, lancez :"
+            commande = "docker compose start ollama"
+        elif erreur == "timeout":
+            message = "L'assistant met trop de temps à répondre. Réessayez dans quelques instants."
+            detail = "Ollama n'a pas répondu dans le délai de 300 secondes."
+            action = "Pour voir si un conteneur est surchargé (processeur, mémoire), lancez :"
+            commande = "docker stats"
+        elif "not found" in erreur:
+            message = "L'assistant n'est pas encore prêt. Réessayez plus tard."
+            detail = f"Le modèle {MODEL} n'est pas installé dans Ollama."
+            action = "Pour télécharger le modèle dans le conteneur Ollama, lancez :"
+            commande = f"docker compose exec ollama ollama pull {MODEL}"
+        else:
+            message = "Une erreur inattendue s'est produite. Réessayez dans quelques instants."
+            detail = f"Erreur renvoyée par Ollama : {erreur}"
+            action = "Pour lire le journal d'Ollama et comprendre l'erreur, lancez :"
+            commande = "docker compose logs ollama"
+
+        print(f"[ERREUR] {detail} {action} {commande}", flush=True)
+
+        with st.chat_message("assistant"):
+            st.error(message)
+            with st.expander("Détails techniques"):
+                st.write(detail)
+                st.write(action)
+                st.code(commande, language="bash")
